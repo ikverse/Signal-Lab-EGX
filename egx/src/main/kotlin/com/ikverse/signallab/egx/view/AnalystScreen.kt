@@ -4,6 +4,8 @@ import android.util.Log
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -13,10 +15,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.ikverse.signallab.egx.analyst.AskState
 import com.ikverse.signallab.egx.analyst.HostException
 import com.ikverse.signallab.egx.analyst.HostProbe
@@ -34,6 +41,14 @@ fun starterQuestions(tr: Tr): List<String> = listOf(
     tr.t("Explain tomorrow's calls."),
     tr.t("Which dividends are coming, and is there news on them?"),
 )
+
+/** A question or an answer, laid out in the direction of the language it is written in, whatever the app's own. */
+@Composable
+private fun OwnDirection(text: String, style: TextStyle, color: Color) =
+    Text(text, style = style.copy(textDirection = if (mostlyArabic(text)) TextDirection.Rtl else TextDirection.Ltr), color = color, modifier = Modifier.fillMaxWidth())
+
+/** At least 44 dp to press, with the text in the middle of it. */
+private fun Modifier.tappable(onClick: () -> Unit): Modifier = clickable(role = Role.Button, onClick = onClick).heightIn(min = 44.dp).wrapContentHeight(Alignment.CenterVertically)
 
 @Composable
 fun AnalystPage(
@@ -61,19 +76,24 @@ fun AnalystPage(
         if (paired == null) PairCard(tr, onProbe, onConfirm, onScan, scope)
         else {
             BoardCard {
-                OutlinedTextField(question, { question = it }, label = { Text(tr.t("Your question")) }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+                OutlinedTextField(question, { question = it }, label = { Text(tr.t("Your question")) }, modifier = Modifier.fillMaxWidth(), minLines = 2, shape = FieldShape)
                 if (state is AskState.Running) SecondButton(tr.t("Stop"), onClick = onStop)
                 else PrimaryButton(tr.t("Ask")) { if (question.isNotBlank()) { onAsk(question.trim()); question = "" } }
-                if (hasConversation && state !is AskState.Running) Text(tr.t("New conversation"), style = Type.small, color = c.muted, modifier = Modifier.clickable(role = Role.Button, onClick = onNew))
+                if (hasConversation && state !is AskState.Running) Text(tr.t("New conversation"), style = Type.small, color = c.muted, modifier = Modifier.tappable(onNew))
             }
-            if (state is AskState.Idle && !hasConversation) for (s in starterQuestions(tr)) Text("› $s", style = Type.body, color = c.ink, modifier = Modifier.clickable(role = Role.Button) { onAsk(s) })
+            if (state is AskState.Idle && !hasConversation) for (s in starterQuestions(tr)) Text("› $s", style = Type.body, color = c.ink, modifier = Modifier.fillMaxWidth().tappable { onAsk(s) })
             when (state) {
-                is AskState.Running -> BoardCard(state.question) {
+                is AskState.Running -> BoardCard {
+                    OwnDirection(state.question, Type.small, c.muted)
                     Note(state.working?.let { tr.t("Working: %1\$s", it) } ?: tr.t("Thinking on your PC…"))
-                    if (state.text.isNotEmpty()) Text(plain(state.text), style = Type.body, color = c.ink)
+                    if (state.text.isNotEmpty()) OwnDirection(plain(state.text), Type.body, c.ink)
                 }
-                is AskState.Done -> BoardCard(state.question) { Text(plain(state.answer), style = Type.body, color = c.ink) }
-                is AskState.Failed -> BoardCard(state.question) {
+                is AskState.Done -> BoardCard {
+                    OwnDirection(state.question, Type.small, c.muted)
+                    OwnDirection(plain(state.answer), Type.body, c.ink)
+                }
+                is AskState.Failed -> BoardCard {
+                    OwnDirection(state.question, Type.small, c.muted)
                     Text(tr.t("The analyst could not answer."), style = Type.body, color = c.sell)
                     // The host's own words stay as they come, left to right.
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) { Note(state.message) }
@@ -86,10 +106,10 @@ fun AnalystPage(
         if (answers.isNotEmpty()) Text(tr.t("Earlier answers"), style = Type.small, color = c.muted)
         for (a in answers.take(20)) {
             var open by remember(a.id) { mutableStateOf(false) }
-            BoardCard {
-                Text(a.question, style = Type.nameSmall, color = c.ink, modifier = Modifier.clickable(role = Role.Button) { open = !open })
+            BoardCard(onClick = { open = !open }) {
+                OwnDirection(a.question, Type.nameSmall, c.ink)
                 Note(dayYear(com.ikverse.signallab.egx.data.EgxTime.today(a.at), tr))
-                if (open) Text(plain(a.answer), style = Type.body, color = c.ink)
+                if (open) OwnDirection(plain(a.answer), Type.body, c.ink)
             }
         }
         if (paired != null) BoardCard(tr.t("Your PC")) {
@@ -121,8 +141,8 @@ private fun PairCard(tr: Tr, onProbe: suspend (String, String) -> HostProbe, onC
                     busy = false
                 }
             }
-            OutlinedTextField(address, { address = it }, label = { Text(tr.t("Address")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(code, { code = it }, label = { Text(tr.t("Pairing code")) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(address, { address = it }, label = { Text(tr.t("Address")) }, singleLine = true, shape = FieldShape, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(code, { code = it }, label = { Text(tr.t("Pairing code")) }, singleLine = true, shape = FieldShape, modifier = Modifier.fillMaxWidth())
             if (busy) Note(tr.t("Looking for the PC…"))
             else SecondButton(tr.t("Find the PC")) {
                 busy = true; error = null

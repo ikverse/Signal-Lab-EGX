@@ -20,6 +20,21 @@ class ScreensViewTest {
         EgxTime.day(2026, 12, 8), EgxTime.day(2026, 12, 20), "dividend_announced", false, roundTrip = 0.005, atr = 0.70)
 
     @Test
+    fun aTextIsLaidOutInTheLanguageItIsMostlyWrittenIn() {
+        assertTrue(mostlyArabic("COMI وEGX30 صعدا اليوم مع ارتفاع أحجام التداول"), "an Arabic answer that starts with a ticker")
+        assertTrue(!mostlyArabic("How are my strategies doing against cash and the EGX30?"))
+        assertTrue(!mostlyArabic("The call on التجاري الدولي was made before its dividend"))
+        assertTrue(!mostlyArabic("12.5%"))
+    }
+
+    @Test
+    fun aNumberBoxKeepsWhatIsTypedWhileItIsTheSavedNumber() {
+        for (typed in listOf("17", "17.", "17,0", "17.0", "17.04")) assertTrue(sameNumber(typed, "17.0"), typed)
+        assertTrue(sameNumber("100000", "100000"))
+        for (typed in listOf("", "abc", "17.5", "1")) assertTrue(!sameNumber(typed, "17.0"), typed)
+    }
+
+    @Test
     fun theCallPageReadsLikeTheAcceptedMockup() {
         val v = callView(buy, "Eastern Company", EgxPrefs(money = 100_000.0), en)
         assertEquals("Buy", v.action)

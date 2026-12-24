@@ -9,23 +9,24 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.ikverse.signallab.egx.i18n.Tr
 
 /** The technical picks on Today: the market line, each list with the evening's picks, and the picks still open. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PicksSection(v: PicksView, tr: Tr, modifier: Modifier = Modifier, onPick: (PickCardView) -> Unit) {
     val b = LocalBoard.current
@@ -38,8 +39,9 @@ fun PicksSection(v: PicksView, tr: Tr, modifier: Modifier = Modifier, onPick: (P
         if (v.day == null) Note(tr.t("The first picks come after the next evening pass."))
         var order = 0
         for (l in v.lists) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(l.name, style = Type.bodyStrong, color = b.ink, modifier = Modifier.weight(1f))
+            // The state sits beside the name when both fit on the line, under it when they do not.
+            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(l.name, style = Type.bodyStrong, color = b.ink, modifier = Modifier.padding(end = 10.dp).align(Alignment.CenterVertically))
                 Chip(l.state)
             }
             if (l.shows && v.day != null && l.cards.isEmpty()) Note(tr.t("No picks this evening."))
@@ -63,9 +65,10 @@ private fun PickTile(card: PickCardView, tr: Tr, order: Int, onOpen: () -> Unit)
     BoardCard(order = order, onClick = onOpen) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(card.name, style = Type.nameSmall, color = b.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(card.name, style = Type.nameSmall, color = b.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(card.line, style = Type.small, color = b.muted, maxLines = 1)
             }
+            Spacer(Modifier.width(10.dp))
             Text(tr.t("Buy"), style = Type.actionSmall, color = b.buy)
         }
         Levels(card.levels)
@@ -76,16 +79,21 @@ private fun PickTile(card: PickCardView, tr: Tr, order: Int, onOpen: () -> Unit)
 @Composable
 private fun Levels(levels: List<PickLevel>) {
     val b = LocalBoard.current
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        for (l in levels) Row(verticalAlignment = Alignment.CenterVertically) {
-            val color = when (l.kind) { ChartLevel.Kind.STOP -> b.sell; ChartLevel.Kind.ENTRY -> b.violet; else -> b.buy }
-            Text(l.name, style = Type.small, color = b.muted, modifier = Modifier.weight(1f))
-            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row {
-                    Text(l.price, style = Type.bodyStrong, color = color)
-                    Text(l.fromEntry, style = Type.small, color = b.muted, textAlign = TextAlign.End, modifier = Modifier.width(64.dp))
-                }
-            }
+    // Three columns, so each kind of figure lines up down the card. One untrimmed line height for all, so the rows line up too.
+    val whole = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)
+    val small = Type.small.copy(lineHeight = Type.bodyStrong.lineHeight, lineHeightStyle = whole, textDirection = TextDirection.Content)
+    val price = Type.bodyStrong.copy(lineHeightStyle = whole, textDirection = TextDirection.Ltr)
+    val gap = Arrangement.spacedBy(3.dp)
+    Row(Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f), verticalArrangement = gap) {
+            for (l in levels) Text(l.name, style = small, color = b.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Column(Modifier.padding(start = 10.dp), verticalArrangement = gap, horizontalAlignment = AbsoluteAlignment.Right) {
+            for (l in levels) Text(l.fromEntry, style = small, color = b.muted, maxLines = 1)
+        }
+        Column(Modifier.padding(start = 16.dp), verticalArrangement = gap, horizontalAlignment = Alignment.End) {
+            for (l in levels) Text(l.price, style = price, maxLines = 1,
+                color = when (l.kind) { ChartLevel.Kind.STOP -> b.sell; ChartLevel.Kind.ENTRY -> b.violet; else -> b.buy })
         }
     }
 }
@@ -109,7 +117,7 @@ fun PickPage(v: PickCardView, posture: Posture, tr: Tr, onBack: () -> Unit, onSt
                 Chip(v.listName, ink = b.violet)
             }
             Text(v.name, style = Type.name, color = b.ink, modifier = Modifier.clickable(role = Role.Button, onClick = onStock))
-            Text("${v.line} · ${tr.t("Chart ›")}", style = Type.small, color = b.muted, modifier = Modifier.clickable(role = Role.Button, onClick = onStock))
+            DetailsAndChart(v.line, tr, onStock)
         }
         BoardCard(tr.t("Where it stands"), order = 1) { Text(v.status, style = Type.body, color = b.ink) }
         BoardCard(tr.t("Amount"), order = 2) { Text(v.shares, style = Type.body, color = b.ink); Note(tr.t("Set the pounds for one pick in Settings.")) }

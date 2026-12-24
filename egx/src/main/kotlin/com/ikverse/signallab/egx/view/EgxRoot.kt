@@ -30,7 +30,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
@@ -90,6 +98,9 @@ fun EgxRoot(graph: EgxGraph) {
                 val rule by dao.allDays(Records.RULE).collectAsState(initial = emptyList())
                 val double by dao.allDays(Records.LEVELS_DOUBLE).collectAsState(initial = emptyList())
                 val copies by dao.copies().collectAsState(initial = emptyList())
+                // Kept here, not on the Ledger's page: that page comes back at its full length, so it can take up its place again.
+                val usd by produceState(initialValue = emptyList<Pair<Long, Double>>(), calls) { value = graph.store.macro(com.ikverse.signallab.egx.data.Macro.USD) }
+                val gold by produceState(initialValue = emptyList<Pair<Long, Double>>(), calls) { value = graph.store.macro(com.ikverse.signallab.egx.data.Macro.GOLD) }
                 fun stockName(code: String): String { val s = graph.stocks[code]; return (if (tr.isArabic) s?.nameAr ?: s?.nameEn else s?.nameEn) ?: code }
                 val today = todayView(calls, days, yard, fills, prefs, egx30, tr, { code -> stockName(code) to code }, EgxTime.date(EgxTime.today(System.currentTimeMillis())))
                 val openCall = calls.firstOrNull { "${it.strategy}|${it.code}|${it.action}" == open }
@@ -98,6 +109,8 @@ fun EgxRoot(graph: EgxGraph) {
                 val openPick = picks.firstOrNull { "${it.list}|${it.code}|${it.day}" == pickOpen }
                 var stock by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
                 var dividendsOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                // Where each page was scrolled to, kept while a detail page is open over it.
+                val kept = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
                 when {
                     stock != null -> {
                         val code = stock!!
@@ -129,7 +142,7 @@ fun EgxRoot(graph: EgxGraph) {
                     openPick != null -> {
                         androidx.activity.compose.BackHandler { pickOpen = null }
                         val card = pickCard(openPick, pickEvents, pickRecords, facts.firstOrNull { it.code == openPick.code }, headlines, pickCloses[openPick.code], prefs, tr, stockName(openPick.code))
-                        PickPage(card, posture, tr, onBack = { pickOpen = null }, onStock = { pickOpen = null; stock = openPick.code },
+                        PickPage(card, posture, tr, onBack = { pickOpen = null }, onStock = { stock = openPick.code },
                             onShare = { sharePick(context, card.shareText, tr.t("Share as text")) }, chart = chartData(graph, openPick.code))
                     }
                     openCall != null -> {
@@ -145,7 +158,9 @@ fun EgxRoot(graph: EgxGraph) {
                             scope.launch { dao.setPlaced(call.day, call.strategy, call.code, call.action, !call.placed) }
                         }
                     }
-                    else -> Column(Modifier.fillMaxSize()) {
+                    else -> kept.SaveableStateProvider("pages") { Column(Modifier.fillMaxSize()) {
+                    // Folded, a strategy's evidence takes the list's place, so Back returns to the list.
+                    androidx.activity.compose.BackHandler(posture == Posture.FOLDED && chosen != null && pages.currentPage == PAGES.indexOf("Strategies")) { chosen = null }
                     val tabs: @Composable () -> Unit = { HeaderTabs(tr, pages) { i -> scope.launch { pages.animateScrollToPage(i) } } }
                     if (posture != Posture.TABLETOP) Box(Modifier.padding(start = 20.dp, end = 20.dp, top = 8.dp)) { tabs() }
                     CompositionLocalProvider(LocalTabRow provides if (posture == Posture.TABLETOP) tabs else null) {
@@ -159,8 +174,6 @@ fun EgxRoot(graph: EgxGraph) {
                             2 -> {
                                 val lv = ledgerView(mapOf(Records.LEVELS to days, Records.RULE to rule, Records.LEVELS_DOUBLE to double), yard, mapOf(Records.LEVELS to fills), copies,
                                     calls.count { it.action != "keep" }, prefs, tr)
-                                val usd by produceState(initialValue = emptyList<Pair<Long, Double>>(), calls) { value = graph.store.macro(com.ikverse.signallab.egx.data.Macro.USD) }
-                                val gold by produceState(initialValue = emptyList<Pair<Long, Double>>(), calls) { value = graph.store.macro(com.ikverse.signallab.egx.data.Macro.GOLD) }
                                 val end = days.filter { it.strategy in prefs.on }.maxOfOrNull { it.day }
                                 val real = realTerms(prefs.liveStart, end, prefs.money, lv.withTargets, lv.accountBars[1].value, lv.accountBars[2].value, usd, gold, tr)
                                 LedgerPage(lv, posture, tr, onStock = { stock = it }, real = real)
@@ -199,7 +212,7 @@ fun EgxRoot(graph: EgxGraph) {
                         }
                     }
                     }
-                    }
+                    } }
                 }
             }
         }
@@ -214,6 +227,21 @@ private fun chartData(graph: EgxGraph, code: String): ChartData? {
     if (rows.size < 2) return null
     return ChartData(rows.map { it.day }, rows.map { it.close }, calls.map { it.day }.toSet())
 }
+
+/** Fades a row that scrolls at whichever edge has more of it, so a name cut there reads as "more", not as a fault. */
+private fun Modifier.fadeEdges(scroll: androidx.compose.foundation.ScrollState, rtl: Boolean): Modifier =
+    graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
+        drawContent()
+        val w = 36.dp.toPx()
+        // How much is hidden before the start and after the end; the start is the right edge in Arabic.
+        val before = (scroll.value / w).coerceIn(0f, 1f)
+        val after = ((scroll.maxValue - scroll.value) / w).coerceIn(0f, 1f)
+        val left = if (rtl) after else before
+        val right = if (rtl) before else after
+        if (left > 0f) drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 1f - left), Color.Black), 0f, w), Offset.Zero, Size(w, size.height), blendMode = BlendMode.DstIn)
+        if (right > 0f) drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Black.copy(alpha = 1f - right)), size.width - w, size.width),
+            Offset(size.width - w, 0f), Size(w, size.height), blendMode = BlendMode.DstIn)
+    }
 
 /**
  * The page names along the top, after EGX Analyzer's header: the current page's name large and in ink, the other four
@@ -232,7 +260,7 @@ fun HeaderTabs(tr: Tr, pager: androidx.compose.foundation.pager.PagerState, onPi
         scroll.animateScrollTo(target)
     }
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(scroll).selectableGroup()
+        Modifier.fillMaxWidth().fadeEdges(scroll, rtl).horizontalScroll(scroll).selectableGroup()
             .onSizeChanged { rowWidth = it.width },
         horizontalArrangement = Arrangement.spacedBy(20.dp),
         verticalAlignment = Alignment.Bottom,

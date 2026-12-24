@@ -1,13 +1,10 @@
 package com.ikverse.signallab.egx.view
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.ikverse.signallab.egx.i18n.Tr
 
@@ -35,8 +32,7 @@ fun StockPage(v: StockView, posture: Posture, tr: Tr, range: ChartRange, onRange
         BoardCard(tr.t("Dividends"), order = 1) {
             if (v.dividends.isEmpty()) Note(tr.t("No dividends recorded for this stock."))
             for ((amount, day) in v.dividends) Kv(day, amount)
-            Text(tr.t("Dividend calendar ›"), style = Type.bodyStrong, color = b.ink,
-                modifier = Modifier.clickable(role = Role.Button, onClick = onDividends).heightIn(min = 40.dp).padding(vertical = 10.dp))
+            LinkPill(tr.t("Dividend calendar ›"), Modifier.fillMaxWidth(), onClick = onDividends)
         }
         BoardCard(tr.t("Paper trades on this stock"), order = 2) {
             Note(v.callsLine)

@@ -64,6 +64,12 @@ fun dayText(d: LocalDate, tr: Tr): String {
 
 fun signed(x: Double?, tr: Tr): String = x?.let { (if (it >= 0) "+" else "−") + tr.percent(kotlin.math.abs(it), 0) } ?: "–"
 
+/** Whether [text] is written mostly in Arabic: the direction a text that is not the app's own is laid out in. */
+fun mostlyArabic(text: String): Boolean {
+    val letters = text.filter { it.isLetter() }
+    return letters.count { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.ARABIC } * 2 > letters.length
+}
+
 /** Tier labels, as the mockup words them. */
 fun tierLine(t: Tier, tr: Tr): String = when (t) {
     Tier.PROVEN, Tier.PROMISING -> tr.t("Promising · calls on Today")

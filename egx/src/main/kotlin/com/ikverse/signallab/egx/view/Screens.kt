@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,6 +39,7 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,12 +50,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +79,9 @@ import com.ikverse.signallab.engine.strategy.Tier
 val CardShape = RoundedCornerShape(22.dp)
 val Pill = RoundedCornerShape(100)
 
+/** The corners of every text box, in the family of the cards'. */
+val FieldShape = RoundedCornerShape(14.dp)
+
 /**
  * The page-name row, handed to pages that place it themselves: on a half-folded phone it sits at the top of the flat half,
  * where the thumb is, so a page's tabletop layout draws it there. Null where the shell draws it above the page.
@@ -81,8 +89,8 @@ val Pill = RoundedCornerShape(100)
 val LocalTabRow = staticCompositionLocalOf<(@Composable () -> Unit)?> { null }
 
 @Composable
-fun Scroll(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 28.dp),
+fun Scroll(modifier: Modifier = Modifier, state: ScrollState = rememberScrollState(), content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.fillMaxSize().verticalScroll(state).padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 28.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 }
 
@@ -199,13 +207,23 @@ fun SecondButton(text: String, modifier: Modifier = Modifier, tall: Boolean = fa
     ) { Text(text, style = if (tall) Type.nameSmall else Type.bodyStrong, color = b.ink, textAlign = TextAlign.Center) }
 }
 
+/** A link to another page: a bordered pill, tall enough for a thumb. */
+@Composable
+fun LinkPill(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val b = LocalBoard.current
+    Row(modifier.clip(Pill).background(b.chip).border(1.dp, b.line, Pill).clickable(role = Role.Button, onClick = onClick)
+        .heightIn(min = 44.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = Type.bodyStrong, color = b.ink)
+    }
+}
+
 @Composable
 fun Chip(text: String, fill: Color? = null, ink: Color? = null, glyph: String? = null) {
     val b = LocalBoard.current
     Row(Modifier.clip(Pill).background(fill ?: b.chip).border(1.dp, b.line, Pill).padding(horizontal = 10.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         if (glyph != null) StrategyGlyph(glyph, size = 10.dp)
-        Text(text, style = Type.chip, color = ink ?: b.ink, maxLines = 1)
+        Text(text, style = Type.chip, color = ink ?: b.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -216,6 +234,29 @@ fun Chips(chips: List<String>, gold: String? = null) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         for (chip in chips) if (chip == gold) Chip(chip, b.gold, b.onGold) else Chip(chip)
     }
+}
+
+private val BarLabel = Type.small.copy(textDirection = TextDirection.Content)
+
+/** The width of the longest of [labels], in pixels, for the label column of a set of bars. */
+@Composable
+private fun widestLabel(labels: List<String>): Int {
+    val measurer = rememberTextMeasurer()
+    return remember(labels, measurer) { labels.maxOfOrNull { measurer.measure(it, BarLabel, softWrap = false, maxLines = 1).size.width } ?: 0 }
+}
+
+/** A bar's label: as wide as the [widest], up to 45% of the row, 8 dp clear of the bar; in Arabic it sits on the bar's side. */
+@Composable
+private fun RowLabel(row: BarRow, widest: Int, tr: Tr) {
+    val b = LocalBoard.current
+    Text(row.label, style = BarLabel, color = if (row.mine) b.ink else b.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        textAlign = if (tr.isArabic) TextAlign.Right else TextAlign.Start,
+        modifier = Modifier.padding(end = 8.dp).layout { measurable, constraints ->
+            val cap = if (constraints.hasBoundedWidth) (constraints.maxWidth * 0.45f).toInt() else widest
+            val w = minOf(widest, cap)
+            val p = measurable.measure(constraints.copy(minWidth = w, maxWidth = w))
+            layout(w, p.height) { p.place(0, 0) }
+        })
 }
 
 /**
@@ -231,11 +272,11 @@ fun Bars(rows: List<BarRow>, tr: Tr, mine: Color = LocalBoard.current.buy) {
     }
     val top = rows.mapNotNull { it.value?.let { v -> kotlin.math.abs(v) } }.maxOrNull()?.takeIf { it > 0 } ?: 1.0
     val grow by rememberDraw(Unit, delayMs = 250)
+    val widest = widestLabel(rows.map { it.label })
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             for ((i, r) in rows.withIndex()) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(r.label, style = Type.small.copy(textDirection = TextDirection.Content), color = if (r.mine) b.ink else b.muted,
-                    modifier = Modifier.width(112.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                RowLabel(r, widest, tr)
                 val target = ((r.value?.let { v -> kotlin.math.abs(v) } ?: 0.0) / top).toFloat().coerceIn(0.02f, 1f)
                 val share by animateFloatAsState(target, Motion.arrive, label = "bar")
                 Box(Modifier.weight(1f).height(8.dp)) {
@@ -325,6 +366,16 @@ fun ChartCard(data: ChartData, levels: PlanLevels?, tr: Tr, order: Int = 0, heig
 
 // ---- the call page (item 31) ----
 
+/** A hero card's grey details, with the chart's button beside them, or under them when they need the line. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DetailsAndChart(details: String, tr: Tr, onStock: () -> Unit) {
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(details, style = Type.small, color = LocalBoard.current.muted, modifier = Modifier.padding(end = 10.dp).align(Alignment.CenterVertically))
+        LinkPill(tr.t("Chart ›"), onClick = onStock)
+    }
+}
+
 @Composable
 private fun CallHero(v: CallView, tr: Tr, onStock: () -> Unit, big: Boolean = false) {
     val b = LocalBoard.current
@@ -335,7 +386,7 @@ private fun CallHero(v: CallView, tr: Tr, onStock: () -> Unit, big: Boolean = fa
             if (!big) Chip(v.strategy, glyph = v.call.strategy)
         }
         Text(v.name, style = Type.name, color = b.ink, modifier = Modifier.clickable(role = Role.Button, onClick = onStock))
-        Text("${v.call.code} · ${v.closeLine} · ${tr.t("Chart ›")}", style = Type.small, color = b.muted, modifier = Modifier.clickable(role = Role.Button, onClick = onStock))
+        DetailsAndChart("${v.call.code} · ${v.closeLine}", tr, onStock)
         if (big) Chip(v.strategy, glyph = v.call.strategy)
         Spacer(Modifier.height(2.dp))
         Chips(v.chips, gold = v.chips.lastOrNull().takeIf { v.call.timing.isNotEmpty() })
@@ -392,7 +443,13 @@ fun CallPage(v: CallView, posture: Posture, tr: Tr, onBack: () -> Unit, onCopyAn
             Posture.FOLDED -> Scroll {
                 Back(tr.t("Today"), onBack)
                 CallHero(v, tr, onStock)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { if (acts) { Box(Modifier.weight(1.7f)) { PrimaryButton(tr.t("Copy amount and open Thndr"), onClick = onCopyAndOpen) }; Box(Modifier.weight(1f)) { SecondButton(tr.t("I took it")) { sheet = true } } } }
+                // Both as tall as the taller one, whose text may wrap.
+                Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (acts) {
+                        Box(Modifier.weight(1.7f).fillMaxHeight()) { PrimaryButton(tr.t("Copy amount and open Thndr"), Modifier.fillMaxHeight(), onClick = onCopyAndOpen) }
+                        Box(Modifier.weight(1f).fillMaxHeight()) { SecondButton(tr.t("I took it"), Modifier.fillMaxHeight()) { sheet = true } }
+                    }
+                }
                 chartCard()
                 if (levels != null) LadderCard(v, tr, 2)
                 details()
@@ -426,8 +483,8 @@ fun CallPage(v: CallView, posture: Posture, tr: Tr, onBack: () -> Unit, onCopyAn
         ModalBottomSheet(onDismissRequest = { sheet = false }, containerColor = b.cardTop) {
             Column(Modifier.padding(horizontal = 22.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(tr.t("I took it"), style = Type.name, color = b.ink)
-                OutlinedTextField(price, { price = it }, label = { Text(tr.t("Price I paid")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(shares, { shares = it }, label = { Text(tr.t("Shares")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(price, { price = it }, label = { Text(tr.t("Price I paid")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), shape = FieldShape, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(shares, { shares = it }, label = { Text(tr.t("Shares")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = FieldShape, modifier = Modifier.fillMaxWidth())
                 val p = price.replace(',', '.').toDoubleOrNull()
                 if (p != null && p > 0) Note(tr.t("Against the paper call: %1\$s", signed(-copyGap(v.call, p), tr)))
                 PrimaryButton(tr.t("Save to My copies")) {
@@ -493,8 +550,10 @@ fun StrategiesPage(views: List<StrategyView>, posture: Posture, tr: Tr, chosen: 
         if (pickList != null) PickEvidencePage(pickList, tr, if (back) ({ onChoose(null) }) else null)
         else EvidencePage(pick, tr, if (back) ({ onChoose(null) }) else null)
     }
+    // The list's place, kept while a strategy's evidence is open.
+    val listScroll = rememberScrollState()
     when (posture) {
-        Posture.FOLDED -> if (chosen != null) Scroll { evidence(true) } else Scroll {
+        Posture.FOLDED -> if (chosen != null) Scroll { evidence(true) } else Scroll(state = listScroll) {
             Lead(tr.t("Three give calls on Today. Two are recorded and watched. One runs as a control."))
             var order = 0
             for ((tier, group) in groups) {
@@ -577,9 +636,9 @@ fun ColumnScope.EvidencePage(s: StrategyView, tr: Tr, onBack: (() -> Unit)?) {
             val top = maxOf(r.old, r.recent, Evidence.CASH_OLD, Evidence.EGX30_RECENT)
             fun rows(vararg v: Pair<String, Double>) = v.map { (k, x) -> BarRow(k, x / top - 0.0, mine = k == s.name) }
             Note(tr.ltr("2015–2022"))
-            ResearchBars(rows(s.name to r.old, tr.t("Cash") to Evidence.CASH_OLD, tr.t("The 30 busiest") to Evidence.MARKET_OLD), ::f, top, color)
+            ResearchBars(rows(s.name to r.old, tr.t("Cash") to Evidence.CASH_OLD, tr.t("The 30 busiest") to Evidence.MARKET_OLD), ::f, top, color, tr)
             Note(tr.ltr("2023–2026"))
-            ResearchBars(rows(s.name to r.recent, tr.t("Cash") to Evidence.CASH_RECENT, "EGX30" to Evidence.EGX30_RECENT), ::f, top, color)
+            ResearchBars(rows(s.name to r.recent, tr.t("Cash") to Evidence.CASH_RECENT, "EGX30" to Evidence.EGX30_RECENT), ::f, top, color, tr)
             Note(tr.t("191 stocks, 2010 to 2026, costs included. Each year used only settings that had worked in earlier years."))
         }
         if (r.levelsOld != null && r.levelsRecent != null) BoardCard(tr.t("Selling at the targets"), order = 3) {
@@ -602,14 +661,14 @@ fun ColumnScope.EvidencePage(s: StrategyView, tr: Tr, onBack: (() -> Unit)?) {
 
 /** What 1.00 became, as bars to one scale, with the figure at the end. */
 @Composable
-private fun ResearchBars(rows: List<BarRow>, figure: (Double) -> String, top: Double, mine: Color) {
+private fun ResearchBars(rows: List<BarRow>, figure: (Double) -> String, top: Double, mine: Color, tr: Tr) {
     val b = LocalBoard.current
     val grow by rememberDraw(Unit, delayMs = 250)
+    val widest = widestLabel(rows.map { it.label })
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             for (r in rows) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(r.label, style = Type.small.copy(textDirection = TextDirection.Content), color = if (r.mine) b.ink else b.muted,
-                    modifier = Modifier.width(112.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                RowLabel(r, widest, tr)
                 Box(Modifier.weight(1f).height(8.dp)) {
                     Box(Modifier.fillMaxWidth(((r.value ?: 0.0).toFloat() * grow).coerceIn(0.02f, 1f)).height(8.dp).clip(Pill)
                         .background(if (r.mine) mine else b.muted.copy(alpha = 0.6f)))
@@ -622,6 +681,12 @@ private fun ResearchBars(rows: List<BarRow>, figure: (Double) -> String, top: Do
 
 // ---- Ledger (item 33) ----
 
+/** Pounds that count toward [target]. On its own, so only the figure is drawn again on each frame of the count. */
+@Composable
+private fun CountedPounds(target: Double, tr: Tr) {
+    Text(tr.t("EGP %1\$s", tr.pounds(rememberCount(target))), style = Type.figure, color = LocalBoard.current.ink)
+}
+
 @Composable
 fun LedgerPage(v: LedgerView, posture: Posture, tr: Tr, onStock: (String) -> Unit = {}, real: RealTermsView? = null) {
     val b = LocalBoard.current
@@ -632,7 +697,7 @@ fun LedgerPage(v: LedgerView, posture: Posture, tr: Tr, onStock: (String) -> Uni
         Lead(v.lead)
         BoardCard(tr.t("Paper account"), order = 0) {
             val shown = if (rule) v.byRule else v.account
-            Text(tr.t("EGP %1\$s", tr.pounds(rememberCount(shown))), style = Type.figure, color = b.ink)
+            CountedPounds(shown, tr)
             if (v.started && real != null && real.known) {
                 Note(tr.t("Shown in"))
                 Seg(listOf(tr.t("Pounds"), tr.t("Dollars"), tr.t("Gold")), measure.ordinal) { measure = Measure.entries[it] }
@@ -660,11 +725,11 @@ fun LedgerPage(v: LedgerView, posture: Posture, tr: Tr, onStock: (String) -> Uni
         }
     }
     val c: @Composable ColumnScope.() -> Unit = {
-        if (v.started) BoardCard(tr.t("Watched, not in the account"), order = 1) { for (s in v.watched) Kv(s.name, signed(s.bars.first().value, tr)) }
+        if (v.started) BoardCard(tr.t("Watched, not in the account"), order = 1) { for (s in v.watched) Kv(s.name, tr.ltr(signed(s.bars.first().value, tr))) }
         BoardCard(tr.t("My copies"), order = 2) {
             Text(v.copiesLine, style = Type.body, color = b.ink)
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Column { for (cp in v.copies.take(20)) Box(Modifier.clickable(role = Role.Button) { onStock(cp.code) }) { Kv("${dayText(EgxTime.date(cp.day), tr)} · ${cp.code} · ${if (cp.buy) tr.t("Buy") else tr.t("Sell")}", "${tr.count(cp.shares)} @ ${tr.price(cp.price)}") } }
+                Column { for (cp in v.copies.take(20)) Box(Modifier.clickable(role = Role.Button) { onStock(cp.code) }.heightIn(min = 44.dp), contentAlignment = Alignment.Center) { Kv("${dayText(EgxTime.date(cp.day), tr)} · ${cp.code} · ${if (cp.buy) tr.t("Buy") else tr.t("Sell")}", "${tr.count(cp.shares)} @ ${tr.price(cp.price)}") } }
             }
         }
         if (v.started) BoardCard(tr.t("Costs"), order = 3) {
@@ -722,7 +787,7 @@ fun SettingsPage(p: EgxPrefs, posture: Posture, tr: Tr, onChange: ((EgxPrefs) ->
         BoardCard(tr.t("Days the exchange is closed"), order = 3) {
             Note(tr.t("Fixed public holidays are known. Add the Eids, Sham el-Nessim and any moved holiday, as yyyy-mm-dd, one a line."))
             var text by remember(p.holidays) { mutableStateOf(p.holidays.sorted().joinToString("\n")) }
-            OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+            OutlinedTextField(text, { text = it }, modifier = Modifier.fillMaxWidth(), minLines = 2, shape = FieldShape)
             SecondButton(tr.t("Save holidays")) {
                 val days = text.lines().mapNotNull { runCatching { java.time.LocalDate.parse(it.trim()) }.getOrNull() }.toSet()
                 onChange { it.copy(holidays = days) }
@@ -735,11 +800,24 @@ fun SettingsPage(p: EgxPrefs, posture: Posture, tr: Tr, onChange: ((EgxPrefs) ->
     Panes(posture, a, c)
 }
 
+/** Whether what is [typed] in a box is the [saved] number, to the decimals the saved one shows: "17." and "17,0" are "17.0". */
+fun sameNumber(typed: String, saved: String): Boolean {
+    val a = typed.replace(',', '.').toDoubleOrNull() ?: return false
+    val b = saved.toDoubleOrNull() ?: return false
+    return kotlin.math.abs(a - b) <= 0.5 * Math.pow(10.0, -saved.substringAfter('.', "").length.toDouble()) + 1e-9
+}
+
+/**
+ * A number, saved on every keystroke. The box keeps what is typed, as typed; the saved [value] is written into it only
+ * when it is another number and nobody is typing, so an entry that could not be saved shows the saved one on leaving.
+ */
 @Composable
 private fun NumberField(value: String, unit: String, onDone: (String) -> Unit) {
-    var text by remember(value) { mutableStateOf(value) }
-    OutlinedTextField(text, { text = it; onDone(it.replace(',', '.')) }, suffix = { Text(unit) }, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth())
+    var text by remember { mutableStateOf(value) }
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(value, focused) { if (!focused && !sameNumber(text, value)) text = value }
+    OutlinedTextField(text, { text = it; onDone(it.replace(',', '.')) }, suffix = { Text(unit) }, singleLine = true, shape = FieldShape,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused })
 }
 
 @Composable

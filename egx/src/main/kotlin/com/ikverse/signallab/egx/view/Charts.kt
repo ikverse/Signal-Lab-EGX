@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDirection
@@ -294,7 +295,8 @@ fun pickRungs(p: PickRow, tr: Tr): List<Rung> {
  * The four levels on one upright track, **drawn to the real price scale**: the green stretch above the entry against the
  * rose one below is the reward against the risk, as a length. Each rung shows how far it is from the top of the entry
  * range, its price and name, and what to do there. The "now" marker rides up to the entry, the track grows out of it both
- * ways, then the stop and the first target arrive with their rows, then the second target.
+ * ways, then the stop and the first target arrive with their rows, then the second target. Two rungs alone (an entry and a
+ * stop) take a shorter track than [height].
  */
 @Composable
 fun PriceLadder(rungs: List<Rung>, close: Double, tr: Tr, modifier: Modifier = Modifier, height: Dp = 260.dp) {
@@ -311,15 +313,22 @@ fun PriceLadder(rungs: List<Rung>, close: Double, tr: Tr, modifier: Modifier = M
     val rowH = 44.dp
     val density = LocalDensity.current
     val pad = 9.dp
-    BoxWithConstraints(modifier.fillMaxWidth().height(height)) {
-        val track = height - pad * 2
+    val tall = if (rungs.size <= 2) minOf(height, 150.dp) else height
+    val percents = rungs.map { if (it.kind == ChartLevel.Kind.ENTRY) tr.t("Now") else signedPercent(it.price / entry - 1, tr) }
+    val percentStyle = Type.bodyStrong.copy(textDirection = TextDirection.Content)
+    val measurer = rememberTextMeasurer()
+    // The percent column holds its widest text at any font size; the track and the rows start after it.
+    val percentW = remember(percents, measurer) { with(density) { maxOf(56.dp, percents.maxOf { measurer.measure(it, percentStyle, softWrap = false, maxLines = 1).size.width }.toDp() + 1.dp) } }
+    val rowsX = percentW + 36.dp
+    BoxWithConstraints(modifier.fillMaxWidth().height(tall)) {
+        val track = tall - pad * 2
         fun yOf(p: Double): Dp = pad + track * ((hi - p) / span).toFloat()
         val rowPx = with(density) { rowH.toPx() }
-        val tops = remember(rungs, height) {
-            with(density) { stackTags(rungs.map { yOf(it.price).toPx() }, rungs.map { rowPx }, height.toPx()) }
+        val tops = remember(rungs, tall, density) {
+            with(density) { stackTags(rungs.map { yOf(it.price).toPx() }, rungs.map { rowPx }, tall.toPx()) }
         }
         // The track, between the percent column and the rows; it sits on the start side in either language.
-        Canvas(Modifier.width(20.dp).fillMaxHeight().offset(x = 62.dp)) {
+        Canvas(Modifier.width(20.dp).fillMaxHeight().offset(x = percentW + 6.dp)) {
             val w = size.width
             val cx = w / 2
             val ty = { p: Double -> yOf(p).toPx() }
@@ -352,10 +361,9 @@ fun PriceLadder(rungs: List<Rung>, close: Double, tr: Tr, modifier: Modifier = M
             val top = with(density) { tops[i].toDp() }
             val color = when (r.kind) { ChartLevel.Kind.STOP -> b.sell; ChartLevel.Kind.ENTRY -> b.violet; else -> b.buy }
             val order = when (r.kind) { ChartLevel.Kind.ENTRY -> 1; ChartLevel.Kind.STOP -> 5; else -> if (i == 0 && rungs.count { it.kind == ChartLevel.Kind.TARGET } > 1) 9 else 5 }
-            val pct = if (r.kind == ChartLevel.Kind.ENTRY) tr.t("Now") else signedPercent(r.price / (rungs.firstOrNull { it.kind == ChartLevel.Kind.ENTRY }?.price ?: close) - 1, tr)
-            Text(pct, style = Type.bodyStrong.copy(textDirection = TextDirection.Content), color = color, maxLines = 1,
-                modifier = Modifier.width(56.dp).offset(y = top + 12.dp).slideIn(order, rungs))
-            Column(Modifier.offset(x = 92.dp, y = top).fillMaxWidth().padding(end = 92.dp).slideIn(order, rungs)) {
+            Text(percents[i], style = percentStyle, color = color, maxLines = 1,
+                modifier = Modifier.width(percentW).offset(y = top + 12.dp).slideIn(order, rungs))
+            Column(Modifier.offset(x = rowsX, y = top).fillMaxWidth().padding(end = rowsX).slideIn(order, rungs)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tr.ltr(r.priceText.ifEmpty { tr.price(r.price) }), style = Type.nameSmall, color = color, maxLines = 1)
                     Text(r.name, style = Type.body, color = if (r.kind == ChartLevel.Kind.TARGET) b.ink else color, maxLines = 1)
@@ -427,7 +435,7 @@ fun Sparkline(values: List<Double>, color: Color, modifier: Modifier = Modifier,
 
 /** The free orders used this month, as a ring that fills from the top, with the count inside. */
 @Composable
-fun OrdersRing(used: Int, total: Int, tr: Tr, modifier: Modifier = Modifier, size: Dp = 78.dp) {
+fun OrdersRing(used: Int, total: Int, tr: Tr, modifier: Modifier = Modifier, size: Dp = 78.dp, figure: TextStyle = Type.figureSmall) {
     val b = LocalBoard.current
     val drawn by rememberDraw(used, delayMs = 300)
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
@@ -438,7 +446,7 @@ fun OrdersRing(used: Int, total: Int, tr: Tr, modifier: Modifier = Modifier, siz
             drawArc(Brush.sweepGradient(listOf(b.accent1, b.accent2, b.accent1)), -90f, 360f * share, false,
                 topLeft = Offset(w / 2, w / 2), size = Size(this.size.width - w, this.size.height - w), style = Stroke(w, cap = StrokeCap.Round))
         }
-        Text(tr.ltr(tr.digits("$used/$total")), style = Type.figureSmall, color = b.ink)
+        Text(tr.ltr(tr.digits("$used/$total")), style = figure, color = b.ink, maxLines = 1)
     }
 }
 

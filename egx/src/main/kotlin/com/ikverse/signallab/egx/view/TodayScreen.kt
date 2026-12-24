@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -181,8 +180,11 @@ fun TodayScreen(v: TodayView, posture: Posture, tr: Tr, onPlaced: (CardView) -> 
                 }
                 if (v.cards.size > 1) Dots(pager, v.cards.size)
             }
-            Tiles(v, tr, Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp))
-            Links(v, Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp))
+            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AccountCard(v, tr, v.cards.size, chartHeight = 96.dp)
+                OrdersCard(v, tr, v.cards.size + 1)
+            }
+            Links(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp))
             if (picks != null) PicksSection(picks, tr, Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp), onPick)
         }
         Posture.UNFOLDED -> Column(Modifier.fillMaxSize()) {
@@ -200,7 +202,7 @@ fun TodayScreen(v: TodayView, posture: Posture, tr: Tr, onPlaced: (CardView) -> 
                     Note(tr.t("How things stand"))
                     AccountCard(v, tr, 1, chartHeight = 120.dp)
                     RingCard(v, tr, 2, Modifier.fillMaxWidth())
-                    Links(v)
+                    Links()
                     if (picks != null) PicksSection(picks, tr, onPick = onPick)
                 }
             }
@@ -222,7 +224,7 @@ fun TodayScreen(v: TodayView, posture: Posture, tr: Tr, onPlaced: (CardView) -> 
                     for ((i, card) in row.withIndex()) Box(Modifier.weight(1f)) { SmallCard(card, tr, onPlaced, onOpen, i, tall = true) }
                     repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
                 }
-                Links(v)
+                Links()
                 if (picks != null) PicksSection(picks, tr, onPick = onPick)
             }
         }
@@ -250,10 +252,9 @@ private fun Head(v: TodayView, modifier: Modifier = Modifier, large: Boolean = f
 }
 
 @Composable
-private fun Links(v: TodayView, modifier: Modifier = Modifier) {
-    val b = LocalBoard.current
-    Text(LocalDividendsLink.current.first, style = Type.bodyStrong, color = b.ink,
-        modifier = modifier.clip(Pill).clickable(role = Role.Button, onClick = LocalDividendsLink.current.second).heightIn(min = 40.dp).padding(vertical = 10.dp))
+private fun Links(modifier: Modifier = Modifier) {
+    val (text, open) = LocalDividendsLink.current
+    LinkPill(text, modifier.fillMaxWidth(), onClick = open)
 }
 
 @Composable
@@ -348,12 +349,16 @@ private fun Dots(pager: PagerState, n: Int) {
     }
 }
 
-/** The account card and the free orders, side by side under the calls. */
+/** The free orders on one slim line, under the account card on a folded phone: the ring, its name and what is left. */
 @Composable
-private fun Tiles(v: TodayView, tr: Tr, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.weight(1.55f).fillMaxHeight()) { AccountCard(v, tr, v.cards.size) }
-        RingCard(v, tr, v.cards.size + 1, Modifier.weight(1f).fillMaxHeight())
+private fun OrdersCard(v: TodayView, tr: Tr, order: Int) {
+    val b = LocalBoard.current
+    BoardCard(order = order) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            OrdersRing(v.ordersUsed, FREE_ORDERS, tr, size = 58.dp, figure = Type.tagFigure)
+            Text(tr.t("Free orders"), style = Type.bodyStrong, color = b.ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(v.ordersLeft, style = Type.small, color = b.muted, maxLines = 1)
+        }
     }
 }
 
