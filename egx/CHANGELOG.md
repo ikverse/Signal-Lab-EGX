@@ -1,5 +1,21 @@
 # Signal Lab EGX: changes
 
+## 0.4.2
+
+Fixes and easier reading, mostly on the folded phone. Every call is still on paper, and nothing here is financial advice.
+
+- **Today.** The paper account has the full width, so Cash is no longer cut off, with the free orders on a slim card
+  under it. A list's name no longer breaks into single letters, and a pick's levels line up in columns.
+- **Back and scrolling.** Back from a strategy's evidence returns to the list instead of closing the app. Back from a
+  stock opened from a pick returns to the pick. Pages come back where you left them.
+- **Arabic.** Signs are on the correct side in the Ledger, bar labels sit beside their bars, weekdays stay on one line,
+  and each question and answer follows its own language.
+- **Settings.** Number boxes keep what you type, and the page moves up above the keyboard.
+- **Easier to press and read.** Larger buttons, "Chart ›" and "Dividend calendar ›" as real buttons, a ring around today
+  in the dividend calendar, and a price ladder that shows its percentages in full.
+
+Not verified yet: not tried on the phone.
+
 ## 0.4.1
 
 A fix. Every call is still on paper, and nothing here is financial advice.
